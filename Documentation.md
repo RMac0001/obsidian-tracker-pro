@@ -452,6 +452,17 @@ startDate: 2026-01-18
 
 Accepted formats, quoted or unquoted: `YYYY-MM-DD` (e.g. `2026-09-18`), `MM/DD/YYYY` (e.g. `09/18/2026`, single-digit month/day also accepted), or an unquoted ISO date (which YAML reads in as a date value rather than a string — Tracker Pro handles this the same as a quoted string). Both resolve to local midnight. An unparseable value, or a `startDate` after `endDate`, is a config error shown in place of the chart.
 
+#### `excludeToday`
+
+Set `excludeToday: true` to end the range at yesterday whenever it would otherwise include today. Useful for averages, where today's incomplete day drags the numbers down. Works with every `dateRange` preset, explicit dates and the date selector. On the first day of a period (e.g. `this-week` on a Sunday) the range is empty.
+
+```yaml
+type: summary
+folder: Data/Food Logs
+dateRange: this-week
+excludeToday: true
+```
+
 ---
 
 ### `dateSelector`
@@ -693,6 +704,48 @@ Notes:
 - When an axis holds exactly one series, its ticks and title are tinted with that series' color.
 - `showLegend: true` is recommended for dual-axis charts so it's clear which series belongs to which axis.
 - Axis options must be nested under `yAxis:` / `y2Axis:` (e.g. `unit:` inside the block) — a top-level dotted key such as `yAxis.unit:` is not read.
+
+#### Time-scaled x axis
+
+By default each data point gets an equal slot on the x axis, so a 10-week gap looks the same as a 1-week gap. `xAxis: scale: time` places points at their real dates instead (line charts only), so slopes reflect the true rate of change.
+
+```yaml
+xAxis:
+  scale: time
+```
+
+Ticks fall on whole-day steps (1, 2, 3, 7, 14, 28… days) chosen to fit about ten labels.
+
+#### Axis tick spacing and reversal
+
+| Field | Description |
+| --- | --- |
+| `yAxis.stepSize` / `y2Axis.stepSize` | Distance between ticks. Time-format axes accept `m:ss` (e.g. `"1:00"`). Without it, time-format axes use a clock-friendly step (15s, 30s, 1m, 2m, 5m…) instead of base-10 steps like 11:40, 12:30. |
+| `yAxis.reverse` / `y2Axis.reverse` | `true` flips the axis so the smallest value is at the top. Handy for pace, where lower is faster. |
+
+#### Reference lines
+
+Draw dashed horizontal lines across a line or bar chart, such as goal values.
+
+```yaml
+referenceLines:
+  - value: 300
+    label: "Under 300 by Dec 31, 2026"
+    color: green
+  - value: 200
+    label: "Under 200 by Dec 31, 2027"
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `value` | Yes | Axis value. Time-format axes accept `m:ss`. |
+| `label` | No | Text drawn just above the line at the right edge. |
+| `color` | No | Hex or named colour. Default grey. |
+| `axis` | No | `y` (default) or `y2`. |
+| `dashed` | No | Default `true`; `false` draws a solid line. |
+| `labelPosition` | No | `right` (default) or `left`, to keep the label clear of your data. |
+
+Lines outside the visible axis range are not drawn.
 
 ---
 

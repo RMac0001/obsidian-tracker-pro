@@ -35,6 +35,19 @@ export interface AxisConfig {
   min?: number;
   max?: number;
   unit?: string;
+  stepSize?: number | string;   // tick spacing; time axes also accept "m:ss" (default for time axes: a whole-minute-friendly step)
+  reverse?: boolean;            // flip the axis (e.g. pace, so faster is higher)
+  scale?: "category" | "time";  // xAxis only (line charts): "time" spaces points by their real dates
+}
+
+// Horizontal reference line drawn across a line/bar chart (e.g. a goal weight).
+export interface ReferenceLine {
+  value: number | string;       // axis value; time axes accept "m:ss"
+  label?: string;
+  color?: string;               // hex or named colour (default grey)
+  axis?: "y" | "y2";            // which axis the value belongs to (default "y")
+  dashed?: boolean;             // default true
+  labelPosition?: "left" | "right"; // where the label sits along the line (default "right")
 }
 
 // Secondary y-axis for line/bar charts — see AxisConfig for the shared fields.
@@ -69,6 +82,7 @@ export interface TrackerConfig {
   dateRange?: string; // e.g. "last-30-days", "this-year", "last-3-months"
   startDate?: string; // ISO date: 2024-01-01
   endDate?: string;   // ISO date: 2024-12-31
+  excludeToday?: boolean; // drop the current (incomplete) day from the range
 
   // Properties to pull from frontmatter.
   // For most charts: string[] e.g. ["mood", "energy"]
@@ -90,6 +104,7 @@ export interface TrackerConfig {
   xAxis?: AxisConfig;
   yAxis?: AxisConfig;
   y2Axis?: Y2AxisConfig;         // secondary y-axis (line / bar only)
+  referenceLines?: ReferenceLine[]; // horizontal goal/reference lines (line / bar only)
 
   // Heatmap specific
   colorScheme?: "green" | "blue" | "red" | "orange" | "purple";

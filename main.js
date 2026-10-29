@@ -3220,6 +3220,30 @@ function validateConfig(raw) {
         config.year = Number(raw.year);
     if (raw.dateSelector !== undefined)
         config.dateSelector = Boolean(raw.dateSelector);
+    if (raw.excludeToday !== undefined)
+        config.excludeToday = Boolean(raw.excludeToday);
+    // referenceLines (line / bar only)
+    if (raw.referenceLines !== undefined) {
+        if (raw.type !== "line" && raw.type !== "bar") {
+            errors.push({ message: `referenceLines is only supported on "line" and "bar" charts (got type "${raw.type}")` });
+        }
+        else if (!Array.isArray(raw.referenceLines)) {
+            errors.push({ message: "referenceLines must be a list (e.g. referenceLines:\n  - value: 300)" });
+        }
+        else {
+            for (const rl of raw.referenceLines) {
+                if ((rl === null || rl === void 0 ? void 0 : rl.value) === undefined || (rl === null || rl === void 0 ? void 0 : rl.value) === null) {
+                    errors.push({ message: "Each referenceLines entry needs a value" });
+                }
+                else if (rl.color !== undefined && resolveColor(String(rl.color)) === null) {
+                    errors.push({ message: `Unknown colour "${rl.color}". Use a hex code or one of: red, blue, green, yellow, orange, purple, black.` });
+                }
+                else if (rl.color !== undefined) {
+                    rl.color = resolveColor(String(rl.color));
+                }
+            }
+        }
+    }
     // Apply defaults
     if (!config.aggregate)
         config.aggregate = "daily";
@@ -3292,6 +3316,20 @@ function parseTrackerConfig(source) {
 }
 // ─── Date Helpers ─────────────────────────────────────────────────────────────
 function resolveStartEnd(config) {
+    const range = resolveStartEndRaw(config);
+    if (!config.excludeToday)
+        return range;
+    // excludeToday: end the range at yesterday when it would otherwise include today.
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (range.end.getTime() >= today.getTime()) {
+        const yesterday = new Date(today);
+        yesterday.setDate(today.getDate() - 1);
+        return { start: range.start, end: yesterday };
+    }
+    return range;
+}
+function resolveStartEndRaw(config) {
     if (config.startDate || config.endDate) {
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -18657,6 +18695,48 @@ function resolveAxisBound(raw, isTimeFmt) {
         return (_a = parseTimeToSeconds(raw)) !== null && _a !== void 0 ? _a : undefined;
     return undefined;
 }
+// ─── Tick Spacing ─────────────────────────────────────────────────────────────
+// An explicit stepSize wins (time axes also accept "m:ss"). Time axes otherwise
+// get a clock-friendly step (15s, 30s, 1m, 2m, 5m…) instead of Chart.js's
+// base-10 "nice" numbers, which produce odd ticks like 11:40, 12:30, 13:20.
+const TIME_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+function resolveStepSize(axisConf, isTimeFmt, series, min, max) {
+    var _a;
+    const raw = axisConf === null || axisConf === void 0 ? void 0 : axisConf.stepSize;
+    if (typeof raw === "number" && raw > 0)
+        return raw;
+    if (typeof raw === "string") {
+        const v = isTimeFmt ? parseTimeToSeconds(raw) : parseFloat(raw);
+        if (v !== null && !isNaN(v) && v > 0)
+            return v;
+    }
+    if (!isTimeFmt)
+        return undefined;
+    let lo = min;
+    let hi = max;
+    if (lo === undefined || hi === undefined) {
+        let dMin = Infinity;
+        let dMax = -Infinity;
+        for (const s of series) {
+            for (const p of s.points) {
+                if (p.value === null)
+                    continue;
+                if (p.value < dMin)
+                    dMin = p.value;
+                if (p.value > dMax)
+                    dMax = p.value;
+            }
+        }
+        if (!isFinite(dMin) || !isFinite(dMax))
+            return undefined;
+        lo = lo !== null && lo !== void 0 ? lo : dMin;
+        hi = hi !== null && hi !== void 0 ? hi : dMax;
+    }
+    const range = hi - lo;
+    if (!(range > 0))
+        return undefined;
+    return (_a = TIME_STEPS.find((st) => range / st <= 8)) !== null && _a !== void 0 ? _a : 3600;
+}
 // Splits series across the primary (y) and secondary (y2) axes and resolves
 // each axis's own isTimeFmt/min/max/unit/label independently. With no
 // y2Axis config, this returns a single "y" axis built exactly as before.
@@ -18672,6 +18752,7 @@ function buildAxes(series, config, kind) {
         const resolvedMin = resolveAxisBound(axisConf === null || axisConf === void 0 ? void 0 : axisConf.min, isTimeFmt);
         const resolvedMax = resolveAxisBound(axisConf === null || axisConf === void 0 ? void 0 : axisConf.max, isTimeFmt);
         const min = kind === "line" ? computeLineYMin(axisSeries, resolvedMin) : resolvedMin;
+        const stepSize = resolveStepSize(axisConf, isTimeFmt, axisSeries, min, resolvedMax);
         return {
             id,
             series: axisSeries,
@@ -18682,6 +18763,8 @@ function buildAxes(series, config, kind) {
             label: axisConf === null || axisConf === void 0 ? void 0 : axisConf.label,
             // Only tint an axis when y2Axis is present and that axis holds exactly one series.
             singleColor: y2Conf && axisSeries.length === 1 ? axisSeries[0].color : undefined,
+            stepSize,
+            reverse: (axisConf === null || axisConf === void 0 ? void 0 : axisConf.reverse) === true,
         };
     };
     const axes = [buildOne("y", primarySeries, config.yAxis)];
@@ -18696,6 +18779,8 @@ function buildScaleOptions(info, isLeft, kind) {
         ticks.callback = (val) => formatSecondsAsTime(val);
     if (info.singleColor)
         ticks.color = info.singleColor;
+    if (info.stepSize)
+        ticks.stepSize = info.stepSize;
     const title = {
         display: !!info.label,
         text: (_a = info.label) !== null && _a !== void 0 ? _a : "",
@@ -18710,12 +18795,112 @@ function buildScaleOptions(info, isLeft, kind) {
         ticks,
         grid: { drawOnChartArea: isLeft },
     };
+    if (info.reverse)
+        scale.reverse = true;
     if (kind === "bar")
         scale.stacked = false;
     return scale;
 }
+// ─── Time-scaled X Axis (line charts, xAxis.scale: time) ──────────────────────
+// Points sit at their real dates on a linear millisecond axis, so a 6-week gap
+// takes six times the width of a 1-week gap. No date adapter needed: ticks are
+// whole-day steps formatted with the same labels as the category axis.
+const DAY_MS$1 = 86400000;
+const DAY_STEPS = [1, 2, 3, 7, 14, 28, 56, 91, 182, 365];
+function buildTimeXScale(series, config) {
+    var _a, _b;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const s of series) {
+        for (const p of s.points) {
+            const t = p.date.getTime();
+            if (t < lo)
+                lo = t;
+            if (t > hi)
+                hi = t;
+        }
+    }
+    if (!isFinite(lo) || !isFinite(hi))
+        return { type: "linear" };
+    const spanDays = Math.max(1, Math.round((hi - lo) / DAY_MS$1));
+    const stepDays = (_a = DAY_STEPS.find((d) => spanDays / d <= 10)) !== null && _a !== void 0 ? _a : 730;
+    const agg = (_b = config.aggregate) !== null && _b !== void 0 ? _b : "daily";
+    // Ticks are generated explicitly: with a step this large (a week is
+    // 604,800,000 ms) Chart.js's whole-number check always passes and it would
+    // re-space the ticks evenly across the range. Calendar arithmetic keeps
+    // every tick on local midnight across DST changes.
+    const first = new Date(lo);
+    const tickValues = [];
+    for (let k = 0;; k++) {
+        const t = new Date(first.getFullYear(), first.getMonth(), first.getDate() + k * stepDays).getTime();
+        if (t > hi + DAY_MS$1 / 2)
+            break;
+        tickValues.push(t);
+    }
+    return {
+        type: "linear",
+        min: lo,
+        max: hi,
+        afterBuildTicks: (axis) => {
+            axis.ticks = tickValues.map((value) => ({ value }));
+        },
+        ticks: {
+            autoSkip: false,
+            callback: (v) => formatDateLabel(new Date(v), agg),
+        },
+    };
+}
+// ─── Reference Lines ──────────────────────────────────────────────────────────
+// Dashed horizontal lines (e.g. goal weights) drawn after the datasets.
+function referenceLinesPlugin(lines, axes) {
+    return {
+        id: "trackerReferenceLines",
+        afterDatasetsDraw(chart) {
+            var _a;
+            if (!Array.isArray(lines) || lines.length === 0)
+                return;
+            const { ctx, chartArea } = chart;
+            for (const rl of lines) {
+                const axisId = rl.axis === "y2" ? "y2" : "y";
+                const scale = chart.scales[axisId];
+                if (!scale)
+                    continue;
+                const info = axes.find((a) => a.id === axisId);
+                const val = typeof rl.value === "number"
+                    ? rl.value
+                    : (info === null || info === void 0 ? void 0 : info.isTimeFmt)
+                        ? parseTimeToSeconds(String(rl.value))
+                        : parseFloat(String(rl.value));
+                if (val === null || val === undefined || isNaN(val))
+                    continue;
+                const y = scale.getPixelForValue(val);
+                if (y < chartArea.top - 0.5 || y > chartArea.bottom + 0.5)
+                    continue;
+                const color = (_a = rl.color) !== null && _a !== void 0 ? _a : "#888888";
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash(rl.dashed === false ? [] : [6, 4]);
+                ctx.beginPath();
+                ctx.moveTo(chartArea.left, y);
+                ctx.lineTo(chartArea.right, y);
+                ctx.stroke();
+                if (rl.label) {
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = color;
+                    ctx.font = "11px sans-serif";
+                    const left = rl.labelPosition === "left";
+                    ctx.textAlign = left ? "left" : "right";
+                    ctx.textBaseline = "bottom";
+                    ctx.fillText(rl.label, left ? chartArea.left + 4 : chartArea.right - 4, y - 3);
+                }
+                ctx.restore();
+            }
+        },
+    };
+}
 // ─── Dataset Builders (shared by line + bar, including combo override) ───────
-function buildDatasets(series, config, kind, labelsLen) {
+function buildDatasets(series, config, kind, labelsLen, timeX = false) {
     var _a;
     const y2Conf = config.y2Axis;
     const y2Names = new Set((_a = y2Conf === null || y2Conf === void 0 ? void 0 : y2Conf.properties) !== null && _a !== void 0 ? _a : []);
@@ -18736,7 +18921,9 @@ function buildDatasets(series, config, kind, labelsLen) {
                 ...(overrideType ? { type: "line" } : {}),
                 ...(comboActive ? { order: 1 } : {}),
                 label: s.name,
-                data: s.points.map((p) => p.value),
+                data: timeX
+                    ? s.points.map((p) => ({ x: p.date.getTime(), y: p.value }))
+                    : s.points.map((p) => p.value),
                 borderColor: s.color,
                 backgroundColor: s.color + "22",
                 tension: 0.3,
@@ -18767,17 +18954,21 @@ function axisInfoFor(axes, yAxisID) {
 }
 // ─── Line Chart ───────────────────────────────────────────────────────────────
 function renderLineChart(canvas, series, config) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
+    const timeX = ((_a = config.xAxis) === null || _a === void 0 ? void 0 : _a.scale) === "time";
     const labels = buildLabels(series, config);
     const axes = buildAxes(series, config, "line");
-    const datasets = buildDatasets(series, config, "line", labels.length);
-    const scales = {
-        x: {
-            title: {
-                display: !!((_a = config.xAxis) === null || _a === void 0 ? void 0 : _a.label),
-                text: (_c = (_b = config.xAxis) === null || _b === void 0 ? void 0 : _b.label) !== null && _c !== void 0 ? _c : "",
-            },
+    const datasets = buildDatasets(series, config, "line", labels.length, timeX);
+    const xScale = {
+        title: {
+            display: !!((_b = config.xAxis) === null || _b === void 0 ? void 0 : _b.label),
+            text: (_d = (_c = config.xAxis) === null || _c === void 0 ? void 0 : _c.label) !== null && _d !== void 0 ? _d : "",
         },
+    };
+    if (timeX)
+        Object.assign(xScale, buildTimeXScale(series, config));
+    const scales = {
+        x: xScale,
         y: buildScaleOptions(axes.find((a) => a.id === "y"), true, "line"),
     };
     const y2Info = axes.find((a) => a.id === "y2");
@@ -18785,23 +18976,29 @@ function renderLineChart(canvas, series, config) {
         scales.y2 = buildScaleOptions(y2Info, false, "line");
     const chartConfig = {
         type: "line",
-        data: { labels, datasets: datasets },
+        data: timeX ? { datasets: datasets } : { labels, datasets: datasets },
+        plugins: [referenceLinesPlugin(config.referenceLines, axes)],
         options: {
             responsive: true,
             animation: false,
             plugins: {
                 title: {
                     display: !!config.title,
-                    text: (_d = config.title) !== null && _d !== void 0 ? _d : "",
+                    text: (_e = config.title) !== null && _e !== void 0 ? _e : "",
                     font: { size: 14, weight: "bold" },
                 },
                 subtitle: {
                     display: !!config.subtitle,
-                    text: (_e = config.subtitle) !== null && _e !== void 0 ? _e : "",
+                    text: (_f = config.subtitle) !== null && _f !== void 0 ? _f : "",
                 },
-                legend: { display: (_f = config.showLegend) !== null && _f !== void 0 ? _f : true },
+                legend: { display: (_g = config.showLegend) !== null && _g !== void 0 ? _g : true },
                 tooltip: {
                     callbacks: {
+                        ...(timeX
+                            ? {
+                                title: (items) => { var _a; return items.length ? formatDateLabel(new Date(items[0].parsed.x), (_a = config.aggregate) !== null && _a !== void 0 ? _a : "daily") : ""; },
+                            }
+                            : {}),
                         label: (ctx) => {
                             var _a;
                             const info = axisInfoFor(axes, ctx.dataset.yAxisID);
@@ -18836,6 +19033,7 @@ function renderBarChart(canvas, series, config) {
     const chartConfig = {
         type: "bar",
         data: { labels, datasets: datasets },
+        plugins: [referenceLinesPlugin(config.referenceLines, axes)],
         options: {
             responsive: true,
             animation: false,

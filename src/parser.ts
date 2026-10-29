@@ -207,6 +207,26 @@ function validateConfig(
   if (raw.showSource !== undefined) config.showSource = Boolean(raw.showSource);
   if (raw.year !== undefined) config.year = Number(raw.year);
   if (raw.dateSelector !== undefined) config.dateSelector = Boolean(raw.dateSelector);
+  if (raw.excludeToday !== undefined) config.excludeToday = Boolean(raw.excludeToday);
+
+  // referenceLines (line / bar only)
+  if (raw.referenceLines !== undefined) {
+    if (raw.type !== "line" && raw.type !== "bar") {
+      errors.push({ message: `referenceLines is only supported on "line" and "bar" charts (got type "${raw.type}")` });
+    } else if (!Array.isArray(raw.referenceLines)) {
+      errors.push({ message: "referenceLines must be a list (e.g. referenceLines:\n  - value: 300)" });
+    } else {
+      for (const rl of raw.referenceLines as Record<string, unknown>[]) {
+        if (rl?.value === undefined || rl?.value === null) {
+          errors.push({ message: "Each referenceLines entry needs a value" });
+        } else if (rl.color !== undefined && resolveColor(String(rl.color)) === null) {
+          errors.push({ message: `Unknown colour "${rl.color}". Use a hex code or one of: red, blue, green, yellow, orange, purple, black.` });
+        } else if (rl.color !== undefined) {
+          rl.color = resolveColor(String(rl.color));
+        }
+      }
+    }
+  }
 
   // Apply defaults
   if (!config.aggregate) config.aggregate = "daily";
@@ -287,6 +307,23 @@ export function parseTrackerConfig(
 // ─── Date Helpers ─────────────────────────────────────────────────────────────
 
 export function resolveStartEnd(
+  config: TrackerConfig
+): { start: Date; end: Date } {
+  const range = resolveStartEndRaw(config);
+  if (!config.excludeToday) return range;
+
+  // excludeToday: end the range at yesterday when it would otherwise include today.
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (range.end.getTime() >= today.getTime()) {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    return { start: range.start, end: yesterday };
+  }
+  return range;
+}
+
+function resolveStartEndRaw(
   config: TrackerConfig
 ): { start: Date; end: Date } {
   if (config.startDate || config.endDate) {
