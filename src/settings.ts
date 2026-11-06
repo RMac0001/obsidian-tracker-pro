@@ -1,5 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import Tracker from "./main";
+import { getLatestWeight, calcMifflinBmr, toYMD } from "./utils";
 
 export interface TrackerSettings {
     // ── Achievements ──────────────────────────────────────────────────────────
@@ -18,6 +19,13 @@ export interface TrackerSettings {
     // ── Bills ─────────────────────────────────────────────────────────────────
     billsMasterFolder:  string;
     billsPaymentFolder: string;
+
+    // ── BMR Info ──────────────────────────────────────────────────────────────
+    bmrBirthDate:      string;
+    bmrSex:            "male" | "female";
+    bmrHeightFt:       number;
+    bmrHeightIn:       number;
+    bmrWeightProperty: string;
 
     // ── Meal Logger ───────────────────────────────────────────────────────────
     mealLogFolder: string;
@@ -67,6 +75,13 @@ export const DEFAULT_SETTINGS: TrackerSettings = {
     billsMasterFolder:  "Data/Bills",
     billsPaymentFolder: "Data/Bills/Payments/BP-{{DATE:YYYY}}/BP-{{DATE:YYYY-MM}}",
 
+    // ── BMR Info ──────────────────────────────────────────────────────────────
+    bmrBirthDate:      "",
+    bmrSex:            "male",
+    bmrHeightFt:       0,
+    bmrHeightIn:       0,
+    bmrWeightProperty: "weight",
+
     // ── Meal Logger ───────────────────────────────────────────────────────────
     mealLogFolder:   "Food/Logs/{{DATE:YYYY}}/{{DATE:YYYY-MM}}",
     mealLogFilename: "{{DATE:YYYY-MM-DD}}",
@@ -113,7 +128,7 @@ export class TrackerSettingTab extends PluginSettingTab {
         // Sections are ordered alphabetically by heading name.
         // When adding a new settings section, insert it in alphabetical order here
         // and add a matching entry to the interface comment block in DEFAULT_SETTINGS.
-        // Current order: Achievements · Bills · Meal Logger · Reading Challenge · Vitamins · Workout Routines · Tracker Pro General Settings
+        // Current order: Achievements · Bills · BMR Info · Meal Logger · Reading Challenge · Vitamins · Workout Routines · Tracker Pro General Settings
         // ─────────────────────────────────────────────────────────────────────
 
         // ── Achievements ──────────────────────────────────────────────────────
@@ -277,6 +292,114 @@ export class TrackerSettingTab extends PluginSettingTab {
                         await this.plugin.saveSettings();
                     })
             );
+
+        // ── BMR Info ─────────────────────────────────────────────────────────
+
+        containerEl.createEl("h2", { text: "BMR Info" });
+
+        containerEl.createEl("p", {
+            text: "Used by the {{bmr()}} summary template function (Mifflin-St Jeor equation). " +
+                  "Weight is read automatically from the most recent note with a weight in the Achievements › Daily notes folder.",
+            attr: { style: "font-size:0.85em;color:var(--text-muted);margin:0 0 12px;" },
+        });
+
+        new Setting(containerEl)
+            .setName("Date of birth")
+            .addText((text) => {
+                text.inputEl.type = "date";
+                text
+                    .setValue(this.plugin.settings.bmrBirthDate)
+                    .onChange(async (value) => {
+                        this.plugin.settings.bmrBirthDate = value;
+                        await this.plugin.saveSettings();
+                        refreshBmrRow();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName("Sex")
+            .addDropdown((dropdown) => dropdown
+                .addOption("male", "Male")
+                .addOption("female", "Female")
+                .setValue(this.plugin.settings.bmrSex)
+                .onChange(async (value) => {
+                    this.plugin.settings.bmrSex = value as "male" | "female";
+                    await this.plugin.saveSettings();
+                    refreshBmrRow();
+                })
+            );
+
+        new Setting(containerEl)
+            .setName("Height")
+            .setDesc("Feet and inches.")
+            .addText((text) => {
+                text.inputEl.type = "number";
+                text
+                    .setPlaceholder("ft")
+                    .setValue(this.plugin.settings.bmrHeightFt ? String(this.plugin.settings.bmrHeightFt) : "")
+                    .onChange(async (value) => {
+                        const n = parseFloat(value);
+                        if (!isNaN(n) && n >= 0) {
+                            this.plugin.settings.bmrHeightFt = n;
+                            await this.plugin.saveSettings();
+                            refreshBmrRow();
+                        }
+                    });
+            })
+            .addText((text) => {
+                text.inputEl.type = "number";
+                text
+                    .setPlaceholder("in")
+                    .setValue(this.plugin.settings.bmrHeightIn ? String(this.plugin.settings.bmrHeightIn) : "")
+                    .onChange(async (value) => {
+                        const n = parseFloat(value);
+                        if (!isNaN(n) && n >= 0) {
+                            this.plugin.settings.bmrHeightIn = n;
+                            await this.plugin.saveSettings();
+                            refreshBmrRow();
+                        }
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName("Weight property")
+            .setDesc("Frontmatter key read from the Achievements › Daily notes folder.")
+            .addText((text) =>
+                text
+                    .setPlaceholder("weight")
+                    .setValue(this.plugin.settings.bmrWeightProperty)
+                    .onChange(async (value) => {
+                        this.plugin.settings.bmrWeightProperty = value.trim();
+                        await this.plugin.saveSettings();
+                        refreshBmrRow();
+                    })
+            );
+
+        const latestWeightSetting = new Setting(containerEl)
+            .setName("Latest weight");
+        {
+            const latest = getLatestWeight(
+                this.app,
+                this.plugin.settings.achievementsDailyNotesFolder,
+                this.plugin.settings.bmrWeightProperty
+            );
+            latestWeightSetting.setDesc(
+                latest
+                    ? `${latest.weight} lb · from ${toYMD(latest.date)}`
+                    : `No weight found in ${this.plugin.settings.achievementsDailyNotesFolder}`
+            );
+        }
+
+        const bmrSetting = new Setting(containerEl)
+            .setName("Calculated BMR");
+
+        const refreshBmrRow = () => {
+            const r = calcMifflinBmr(this.app, this.plugin.settings);
+            bmrSetting.setDesc(
+                r ? `${Math.round(r.bmr)} kcal/day` : "Fill in date of birth, sex and height to calculate"
+            );
+        };
+        refreshBmrRow();
 
         // ── Meal Logger ───────────────────────────────────────────────────────
 

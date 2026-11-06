@@ -116,6 +116,91 @@ export function toYMD(d: Date): string {
     return `${y}-${m}-${day}`;
 }
 
+// ─── Note Date Helper ───────────────────────────────────────────────────────────
+// Shared by TDEE and BMR: reads a note's date from its creation_date frontmatter
+// (string or js-yaml Date), falling back to a YYYY-MM-DD pattern in the filename.
+
+export function getNoteDate(app: App, file: TFile): Date | null {
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+    if (fm.creation_date) {
+        const raw = fm.creation_date instanceof Date
+            ? `${fm.creation_date.getFullYear()}-${String(fm.creation_date.getMonth()+1).padStart(2,"0")}-${String(fm.creation_date.getDate()).padStart(2,"0")}`
+            : String(fm.creation_date);
+        const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    }
+    const m = file.basename.match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+
+// ─── BMR (Mifflin-St Jeor) Helpers ──────────────────────────────────────────────
+
+export function getLatestWeight(
+    app: App,
+    folder: string,
+    prop: string
+): { weight: number; date: Date } | null {
+    const normalizedFolder = folder.replace(/\/$/, "");
+    let best: { weight: number; date: Date; mtime: number } | null = null;
+
+    for (const file of app.vault.getMarkdownFiles()) {
+        if (!file.path.startsWith(normalizedFolder + "/")) continue;
+        const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+        const w = Number(fm[prop]);
+        if (!isFinite(w) || w <= 0) continue;
+        const date = getNoteDate(app, file);
+        if (!date) continue;
+
+        const mtime = file.stat.mtime;
+        if (
+            !best ||
+            date.getTime() > best.date.getTime() ||
+            (date.getTime() === best.date.getTime() && mtime > best.mtime)
+        ) {
+            best = { weight: w, date, mtime };
+        }
+    }
+
+    return best ? { weight: best.weight, date: best.date } : null;
+}
+
+export function calcAgeYears(dob: Date, today: Date = new Date()): number {
+    let age = today.getFullYear() - dob.getFullYear();
+    const beforeBirthday =
+        today.getMonth() < dob.getMonth() ||
+        (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
+    if (beforeBirthday) age -= 1;
+    return age;
+}
+
+const LB_TO_KG = 0.453592;
+const IN_TO_CM = 2.54;
+
+export function calcMifflinBmr(
+    app: App,
+    settings: TrackerSettings
+): { bmr: number; weight: number; date: Date; age: number } | null {
+    const dob = parseConfigDate(settings.bmrBirthDate);
+    if (!dob) return null;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (dob.getTime() > today.getTime()) return null;
+
+    const totalHeightIn = settings.bmrHeightFt * 12 + settings.bmrHeightIn;
+    if (totalHeightIn <= 0) return null;
+
+    const latest = getLatestWeight(app, settings.achievementsDailyNotesFolder, settings.bmrWeightProperty);
+    if (!latest) return null;
+
+    const age = calcAgeYears(dob, today);
+    const kg  = latest.weight * LB_TO_KG;
+    const cm  = totalHeightIn * IN_TO_CM;
+    const bmr = 10 * kg + 6.25 * cm - 5 * age + (settings.bmrSex === "female" ? -161 : 5);
+
+    return { bmr, weight: latest.weight, date: latest.date, age };
+}
+
 // ─── Named Colours ──────────────────────────────────────────────────────────────
 
 const NAMED_COLORS: Record<string, string> = {

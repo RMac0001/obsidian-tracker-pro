@@ -4,6 +4,24 @@
 
 ---
 
+### v1.7.14 — Mifflin-St Jeor BMR
+
+Adds a calculated BMR (Mifflin-St Jeor equation) to Tracker Pro: a new **BMR Info** settings section (between Bills and Meal Logger) stores date of birth, sex and height, and a new `{{bmr()}}` summary template function prints the result, so it can sit alongside `{{mean(cal_total)}}` etc. in the Averages block on the Health Dashboard.
+
+**Settings:** date-of-birth date picker, Male/Female dropdown, feet+inches height (two number inputs on one row, invalid/negative input ignored), and a weight-property override (defaults to `weight`, read from the existing Achievements › Daily notes folder — no new folder setting, per the no-hardcoding rule). Two read-only rows: **Latest weight** (re-read each time the tab opens) and **Calculated BMR**, which updates live as the other four rows change via `setDesc()` rather than a full `display()` re-render, so typing doesn't lose focus.
+
+**Calculation:** `calcMifflinBmr()` in `src/utils.ts` — `weight kg = weight lb × 0.453592`, `height cm = (ft×12 + in) × 2.54`, `bmr = 10×kg + 6.25×cm − 5×age + (5 for male, −161 for female)`. Age is whole years, birthday-aware (a birthday today already counts; tomorrow doesn't yet). Returns `null` (rendered as `N/A`) when date of birth is missing, invalid, or in the future; height is ≤ 0; or no weight is found. `bmrBirthDate` is parsed with the existing `parseConfigDate()` — never `new Date("YYYY-MM-DD")`, which reads as UTC and is the off-by-one bug fixed for `startDate`/`endDate` in v1.7.12.
+
+**`{{bmr()}}`** always uses the single latest weight found anywhere in the daily-notes folder, regardless of the block's own `folder`/`dateRange`/date selector — confirmed by checking the Averages block's date selector against an earlier week without the BMR figure changing.
+
+**Auto-refresh:** logging a new weight in Data/Daily Notes now re-renders any summary block whose template contains `{{bmr()}}`, even though that block's own `folder` is Data/Food Logs — `isRelevantFile()` in `main.ts` gained a dedicated branch for this case (metadata-cache-driven, no refresh button, consistent with the rest of the plugin).
+
+**Code reuse:** the TDEE helper's note-date reader (`getFileDateTdee`) moved verbatim into `src/utils.ts` as `getNoteDate()` — body unchanged, so TDEE/deficit/targetIntake behavior is identical before and after. BMR's own weight lookup (`getLatestWeight()`) is a separate, simpler helper (latest date wins outright, no range-matching or endpoint-smoothing — that machinery is TDEE-specific and intentionally untouched).
+
+**Files changed:** `src/utils.ts`, `src/settings.ts`, `src/charts/summaryChart.ts`, `src/main.ts`, `Documentation.md`.
+
+---
+
 ### v1.7.12 — Open-Ended `startDate` / `endDate`
 
 Fixes `resolveStartEnd()` silently falling back to the last 30 days whenever a block set only one of `startDate`/`endDate` — previously both had to be set together or neither was honoured. Also fixes a crash when an unquoted ISO `startDate`/`endDate` (e.g. `startDate: 2026-09-18` with no quotes) is parsed as a `Date` object by js-yaml instead of a string, since the old inline parser called `.match()` on it directly.

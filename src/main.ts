@@ -41,6 +41,14 @@ function isRelevantFile(changedPath: string, config: TrackerConfig, settings?: T
         return false;
     }
 
+    if (config.type === "summary" && settings) {
+        const template = (config.summary as { template?: string } | undefined)?.template ?? "";
+        if (template.includes("{{bmr()}}")) {
+            const folder = settings.achievementsDailyNotesFolder.replace(/\/$/, "");
+            if (changedPath.startsWith(folder + "/")) return true;
+        }
+    }
+
     if (config.folder) {
         const folder = config.folder.replace(/^\//, "").replace(/\/$/, "");
         if (changedPath.startsWith(folder + "/") || changedPath === folder) {

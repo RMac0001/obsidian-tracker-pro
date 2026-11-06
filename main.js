@@ -2938,6 +2938,77 @@ function toYMD(d) {
     const day = String(d.getDate()).padStart(2, "0");
     return `${y}-${m}-${day}`;
 }
+// ─── Note Date Helper ───────────────────────────────────────────────────────────
+// Shared by TDEE and BMR: reads a note's date from its creation_date frontmatter
+// (string or js-yaml Date), falling back to a YYYY-MM-DD pattern in the filename.
+function getNoteDate(app, file) {
+    var _a, _b;
+    const fm = (_b = (_a = app.metadataCache.getFileCache(file)) === null || _a === void 0 ? void 0 : _a.frontmatter) !== null && _b !== void 0 ? _b : {};
+    if (fm.creation_date) {
+        const raw = fm.creation_date instanceof Date
+            ? `${fm.creation_date.getFullYear()}-${String(fm.creation_date.getMonth() + 1).padStart(2, "0")}-${String(fm.creation_date.getDate()).padStart(2, "0")}`
+            : String(fm.creation_date);
+        const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m)
+            return new Date(+m[1], +m[2] - 1, +m[3]);
+    }
+    const m = file.basename.match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+// ─── BMR (Mifflin-St Jeor) Helpers ──────────────────────────────────────────────
+function getLatestWeight(app, folder, prop) {
+    var _a, _b;
+    const normalizedFolder = folder.replace(/\/$/, "");
+    let best = null;
+    for (const file of app.vault.getMarkdownFiles()) {
+        if (!file.path.startsWith(normalizedFolder + "/"))
+            continue;
+        const fm = (_b = (_a = app.metadataCache.getFileCache(file)) === null || _a === void 0 ? void 0 : _a.frontmatter) !== null && _b !== void 0 ? _b : {};
+        const w = Number(fm[prop]);
+        if (!isFinite(w) || w <= 0)
+            continue;
+        const date = getNoteDate(app, file);
+        if (!date)
+            continue;
+        const mtime = file.stat.mtime;
+        if (!best ||
+            date.getTime() > best.date.getTime() ||
+            (date.getTime() === best.date.getTime() && mtime > best.mtime)) {
+            best = { weight: w, date, mtime };
+        }
+    }
+    return best ? { weight: best.weight, date: best.date } : null;
+}
+function calcAgeYears(dob, today = new Date()) {
+    let age = today.getFullYear() - dob.getFullYear();
+    const beforeBirthday = today.getMonth() < dob.getMonth() ||
+        (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
+    if (beforeBirthday)
+        age -= 1;
+    return age;
+}
+const LB_TO_KG = 0.453592;
+const IN_TO_CM = 2.54;
+function calcMifflinBmr(app, settings) {
+    const dob = parseConfigDate(settings.bmrBirthDate);
+    if (!dob)
+        return null;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (dob.getTime() > today.getTime())
+        return null;
+    const totalHeightIn = settings.bmrHeightFt * 12 + settings.bmrHeightIn;
+    if (totalHeightIn <= 0)
+        return null;
+    const latest = getLatestWeight(app, settings.achievementsDailyNotesFolder, settings.bmrWeightProperty);
+    if (!latest)
+        return null;
+    const age = calcAgeYears(dob, today);
+    const kg = latest.weight * LB_TO_KG;
+    const cm = totalHeightIn * IN_TO_CM;
+    const bmr = 10 * kg + 6.25 * cm - 5 * age + (settings.bmrSex === "female" ? -161 : 5);
+    return { bmr, weight: latest.weight, date: latest.date, age };
+}
 // ─── Named Colours ──────────────────────────────────────────────────────────────
 const NAMED_COLORS = {
     red: "#f76c6c",
@@ -20033,20 +20104,6 @@ function calcMeanHM(series) {
     return `${hours} hour${hours !== 1 ? "s" : ""}, ${minutes} minute${minutes !== 1 ? "s" : ""}`;
 }
 // ─── TDEE / Deficit Helpers ───────────────────────────────────────────────────
-function getFileDateTdee(app, file) {
-    var _a, _b;
-    const fm = (_b = (_a = app.metadataCache.getFileCache(file)) === null || _a === void 0 ? void 0 : _a.frontmatter) !== null && _b !== void 0 ? _b : {};
-    if (fm.creation_date) {
-        const raw = fm.creation_date instanceof Date
-            ? `${fm.creation_date.getFullYear()}-${String(fm.creation_date.getMonth() + 1).padStart(2, "0")}-${String(fm.creation_date.getDate()).padStart(2, "0")}`
-            : String(fm.creation_date);
-        const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (m)
-            return new Date(+m[1], +m[2] - 1, +m[3]);
-    }
-    const m = file.basename.match(/(\d{4})-(\d{2})-(\d{2})/);
-    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
-}
 function calcTdeeCore(app, settings, config, series, start, end, calProp) {
     var _a, _b, _c, _d, _e;
     const NA = { tdee: 0, deficit: 0, dataAvailable: false };
@@ -20061,7 +20118,7 @@ function calcTdeeCore(app, settings, config, series, start, end, calProp) {
         const w = Number(fm[weightProp]);
         if (!w || isNaN(w))
             continue;
-        const date = getFileDateTdee(app, file);
+        const date = getNoteDate(app, file);
         if (!date)
             continue;
         allWeights.push({ date, weight: w });
@@ -20175,6 +20232,11 @@ function renderSummaryChart(container, series, config, entries = [], app, settin
                 return "N/A";
             return (r.tdee - (parseFloat(rateStr) * 3500 / 7)).toFixed(0);
         });
+        // {{bmr()}} — Mifflin-St Jeor BMR from BMR Info settings + latest weight overall
+        if (template.includes("{{bmr()}}")) {
+            const r = calcMifflinBmr(app, settings);
+            template = template.replace(/\{\{bmr\(\)\}\}/g, r ? Math.round(r.bmr).toString() : "N/A");
+        }
     }
     const currentBreak = calcCurrentBreak(days);
     const latestVal = calcLatest(series);
@@ -22619,6 +22681,12 @@ const DEFAULT_SETTINGS = {
     // ── Bills ─────────────────────────────────────────────────────────────────
     billsMasterFolder: "Data/Bills",
     billsPaymentFolder: "Data/Bills/Payments/BP-{{DATE:YYYY}}/BP-{{DATE:YYYY-MM}}",
+    // ── BMR Info ──────────────────────────────────────────────────────────────
+    bmrBirthDate: "",
+    bmrSex: "male",
+    bmrHeightFt: 0,
+    bmrHeightIn: 0,
+    bmrWeightProperty: "weight",
     // ── Meal Logger ───────────────────────────────────────────────────────────
     mealLogFolder: "Food/Logs/{{DATE:YYYY}}/{{DATE:YYYY-MM}}",
     mealLogFilename: "{{DATE:YYYY-MM-DD}}",
@@ -22656,7 +22724,7 @@ class TrackerSettingTab extends obsidian.PluginSettingTab {
         // Sections are ordered alphabetically by heading name.
         // When adding a new settings section, insert it in alphabetical order here
         // and add a matching entry to the interface comment block in DEFAULT_SETTINGS.
-        // Current order: Achievements · Bills · Meal Logger · Reading Challenge · Vitamins · Workout Routines · Tracker Pro General Settings
+        // Current order: Achievements · Bills · BMR Info · Meal Logger · Reading Challenge · Vitamins · Workout Routines · Tracker Pro General Settings
         // ─────────────────────────────────────────────────────────────────────
         // ── Achievements ──────────────────────────────────────────────────────
         containerEl.createEl("h2", { text: "Achievements" });
@@ -22815,6 +22883,93 @@ class TrackerSettingTab extends obsidian.PluginSettingTab {
             this.plugin.settings.billsPaymentFolder = value.trim();
             await this.plugin.saveSettings();
         }));
+        // ── BMR Info ─────────────────────────────────────────────────────────
+        containerEl.createEl("h2", { text: "BMR Info" });
+        containerEl.createEl("p", {
+            text: "Used by the {{bmr()}} summary template function (Mifflin-St Jeor equation). " +
+                "Weight is read automatically from the most recent note with a weight in the Achievements › Daily notes folder.",
+            attr: { style: "font-size:0.85em;color:var(--text-muted);margin:0 0 12px;" },
+        });
+        new obsidian.Setting(containerEl)
+            .setName("Date of birth")
+            .addText((text) => {
+            text.inputEl.type = "date";
+            text
+                .setValue(this.plugin.settings.bmrBirthDate)
+                .onChange(async (value) => {
+                this.plugin.settings.bmrBirthDate = value;
+                await this.plugin.saveSettings();
+                refreshBmrRow();
+            });
+        });
+        new obsidian.Setting(containerEl)
+            .setName("Sex")
+            .addDropdown((dropdown) => dropdown
+            .addOption("male", "Male")
+            .addOption("female", "Female")
+            .setValue(this.plugin.settings.bmrSex)
+            .onChange(async (value) => {
+            this.plugin.settings.bmrSex = value;
+            await this.plugin.saveSettings();
+            refreshBmrRow();
+        }));
+        new obsidian.Setting(containerEl)
+            .setName("Height")
+            .setDesc("Feet and inches.")
+            .addText((text) => {
+            text.inputEl.type = "number";
+            text
+                .setPlaceholder("ft")
+                .setValue(this.plugin.settings.bmrHeightFt ? String(this.plugin.settings.bmrHeightFt) : "")
+                .onChange(async (value) => {
+                const n = parseFloat(value);
+                if (!isNaN(n) && n >= 0) {
+                    this.plugin.settings.bmrHeightFt = n;
+                    await this.plugin.saveSettings();
+                    refreshBmrRow();
+                }
+            });
+        })
+            .addText((text) => {
+            text.inputEl.type = "number";
+            text
+                .setPlaceholder("in")
+                .setValue(this.plugin.settings.bmrHeightIn ? String(this.plugin.settings.bmrHeightIn) : "")
+                .onChange(async (value) => {
+                const n = parseFloat(value);
+                if (!isNaN(n) && n >= 0) {
+                    this.plugin.settings.bmrHeightIn = n;
+                    await this.plugin.saveSettings();
+                    refreshBmrRow();
+                }
+            });
+        });
+        new obsidian.Setting(containerEl)
+            .setName("Weight property")
+            .setDesc("Frontmatter key read from the Achievements › Daily notes folder.")
+            .addText((text) => text
+            .setPlaceholder("weight")
+            .setValue(this.plugin.settings.bmrWeightProperty)
+            .onChange(async (value) => {
+            this.plugin.settings.bmrWeightProperty = value.trim();
+            await this.plugin.saveSettings();
+            refreshBmrRow();
+        }));
+        const latestWeightSetting = new obsidian.Setting(containerEl)
+            .setName("Latest weight");
+        {
+            const latest = getLatestWeight(this.app, this.plugin.settings.achievementsDailyNotesFolder, this.plugin.settings.bmrWeightProperty);
+            latestWeightSetting.setDesc(latest
+                ? `${latest.weight} lb · from ${toYMD(latest.date)}`
+                : `No weight found in ${this.plugin.settings.achievementsDailyNotesFolder}`);
+        }
+        const bmrSetting = new obsidian.Setting(containerEl)
+            .setName("Calculated BMR");
+        const refreshBmrRow = () => {
+            const r = calcMifflinBmr(this.app, this.plugin.settings);
+            bmrSetting.setDesc(r ? `${Math.round(r.bmr)} kcal/day` : "Fill in date of birth, sex and height to calculate");
+        };
+        refreshBmrRow();
         // ── Meal Logger ───────────────────────────────────────────────────────
         containerEl.createEl("h2", { text: "Meal Logger" });
         containerEl.createEl("p", {
@@ -26990,6 +27145,7 @@ async function migrateLegacyExerciseNotes(app, settings) {
 }
 
 function isRelevantFile(changedPath, config, settings) {
+    var _a, _b;
     if (config.type === "reading-challenge" && settings) {
         const goalFile = obsidian.normalizePath(settings.readingGoalFile);
         if (changedPath === goalFile)
@@ -27015,6 +27171,14 @@ function isRelevantFile(changedPath, config, settings) {
         if (folders.some(f => changedPath.startsWith(f + "/")))
             return true;
         return false;
+    }
+    if (config.type === "summary" && settings) {
+        const template = (_b = (_a = config.summary) === null || _a === void 0 ? void 0 : _a.template) !== null && _b !== void 0 ? _b : "";
+        if (template.includes("{{bmr()}}")) {
+            const folder = settings.achievementsDailyNotesFolder.replace(/\/$/, "");
+            if (changedPath.startsWith(folder + "/"))
+                return true;
+        }
     }
     if (config.folder) {
         const folder = config.folder.replace(/^\//, "").replace(/\/$/, "");

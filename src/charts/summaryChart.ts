@@ -1,7 +1,8 @@
-import { App, TFile } from "obsidian";
+import { App } from "obsidian";
 import { SeriesData, TrackerConfig, RawEntry } from "../types";
 import { TrackerSettings } from "../settings";
 import { resolveStartEnd } from "../parser";
+import { getNoteDate, calcMifflinBmr } from "../utils";
 
 // ─── Streak / Break Calculations ──────────────────────────────────────────────
 
@@ -304,19 +305,6 @@ function calcMeanHM(series: SeriesData[]): string {
 
 // ─── TDEE / Deficit Helpers ───────────────────────────────────────────────────
 
-function getFileDateTdee(app: App, file: TFile): Date | null {
-  const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
-  if (fm.creation_date) {
-    const raw = fm.creation_date instanceof Date
-      ? `${fm.creation_date.getFullYear()}-${String(fm.creation_date.getMonth()+1).padStart(2,"0")}-${String(fm.creation_date.getDate()).padStart(2,"0")}`
-      : String(fm.creation_date);
-    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
-  }
-  const m = file.basename.match(/(\d{4})-(\d{2})-(\d{2})/);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
-}
-
 function calcTdeeCore(
   app: App,
   settings: TrackerSettings,
@@ -339,7 +327,7 @@ function calcTdeeCore(
     const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
     const w = Number(fm[weightProp]);
     if (!w || isNaN(w)) continue;
-    const date = getFileDateTdee(app, file);
+    const date = getNoteDate(app, file);
     if (!date) continue;
     allWeights.push({ date, weight: w });
   }
@@ -478,6 +466,12 @@ export function renderSummaryChart(
         return (r.tdee - (parseFloat(rateStr) * 3500 / 7)).toFixed(0);
       }
     );
+
+    // {{bmr()}} — Mifflin-St Jeor BMR from BMR Info settings + latest weight overall
+    if (template.includes("{{bmr()}}")) {
+      const r = calcMifflinBmr(app, settings);
+      template = template.replace(/\{\{bmr\(\)\}\}/g, r ? Math.round(r.bmr).toString() : "N/A");
+    }
   }
 
   const currentBreak = calcCurrentBreak(days);
