@@ -1088,6 +1088,10 @@ These operate on a single named property. The property must be listed in `proper
 | `{{sum(propName)}}` | Total sum for the named property |
 | `{{max(propName)}}` | Highest single-day value for the named property |
 | `{{min(propName)}}` | Lowest single-day value for the named property |
+| `{{latest(propName)}}` | Most recent value of the named property in the date range, rounded to 1 decimal (a trailing `.0` is dropped). Returns `N/A` if the property has no values in the range. |
+| `{{first(propName)}}` | Earliest value of the named property in the date range. Same rounding and `N/A` rule as `{{latest(propName)}}`. |
+| `{{diffFrom(propName, N)}}` | `N − latest(propName)`, always 1 decimal (e.g. weight lost from a starting weight of `N`). Returns `N/A` if the property has no values in the range. |
+| `{{latestTo(propName, N)}}` | `latest(propName) − N`, always 1 decimal (e.g. weight left to reach a goal of `N`). Returns `N/A` if the property has no values in the range. |
 | `{{carbPct(macroProp, calProp)}}` | Carb calories as % of total (macro × 4 / cal mean × 100) |
 | `{{fatPct(macroProp, calProp)}}` | Fat calories as % of total (macro × 9 / cal mean × 100) |
 | `{{proteinPct(macroProp, calProp)}}` | Protein calories as % of total (macro × 4 / cal mean × 100) |
@@ -1096,6 +1100,8 @@ These operate on a single named property. The property must be listed in `proper
 | `{{deficit(calProp)}}` | Estimated daily calorie deficit (positive = deficit, negative = surplus). Calculated as `tdee − avgCal`. Returns `N/A` when TDEE data is unavailable. |
 | `{{tdeeCalories(calProp)}}` | Average daily intake as a whole number (`tdee − deficit`, which algebraically equals `avgCal`). Shares the same TDEE cache and `N/A` fallback as `{{tdee()}}` and `{{deficit()}}`. Useful for grouping the intake figure alongside the TDEE/deficit stats without a separate decimal-formatted `{{mean()}}` call. |
 | `{{targetIntake(calProp, ratePerWeek)}}` | Forward-looking daily calorie target: `tdee − (ratePerWeek × 3500 / 7)`. `ratePerWeek` is signed: positive = loss target (e.g. `1.5` for 1.5 lb/wk loss), `0` = maintenance, negative = deliberate surplus. Shares the same TDEE cache. Returns `N/A` when TDEE data is unavailable. |
+
+> **Blocks with several properties:** the forms without a property name cover every property listed in `properties`. `{{sum()}}`, `{{mean()}}`, `{{max()}}`, `{{min()}}` and `{{meanHM()}}` pool all of their values together, while `{{latest()}}`, `{{first()}}`, `{{diffFrom(N)}}` and `{{latestTo(N)}}` depend on the order the properties are listed in. Use the named forms (e.g. `{{latest(weight)}}`) when a block lists more than one property.
 
 **TDEE and deficit configuration**
 

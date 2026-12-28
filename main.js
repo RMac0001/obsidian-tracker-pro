@@ -19981,6 +19981,32 @@ function calcMinFor(series, propName) {
     }
     return min === Infinity ? "0" : String(min);
 }
+// Unrounded latest value; "?" when the property isn't listed, "N/A" when it has no values.
+function getLatestValueFor(series, propName) {
+    const s = getSeriesByName(series, propName);
+    if (!s)
+        return "?";
+    for (let i = s.points.length - 1; i >= 0; i--) {
+        const v = s.points[i].value;
+        if (v !== null)
+            return v;
+    }
+    return "N/A";
+}
+function calcLatestFor(series, propName) {
+    const v = getLatestValueFor(series, propName);
+    return typeof v === "number" ? String(Number(v.toFixed(1))) : v;
+}
+function calcFirstFor(series, propName) {
+    const s = getSeriesByName(series, propName);
+    if (!s)
+        return "?";
+    for (const pt of s.points) {
+        if (pt.value !== null)
+            return String(Number(pt.value.toFixed(1)));
+    }
+    return "N/A";
+}
 // ─── Macro Percentage Helpers ─────────────────────────────────────────────────
 function calcMacroMeanRaw(series, propName) {
     const s = getSeriesByName(series, propName);
@@ -20169,13 +20195,16 @@ function applyTemplate(template, vars, twoArgResolver, latestVal = 0, series = [
             return twoArgResolver(fn.trim(), a1.trim(), a2.trim());
         return `{{${fn}(${a1}, ${a2})}}`;
     });
-    // Single word-arg named aggregates: {{mean(prop)}}, {{sum(prop)}}, {{max(prop)}}, {{min(prop)}}
-    result = result.replace(/\{\{(mean|sum|max|min)\((\w+)\)\}\}/g, (_, fn, prop) => {
+    // Single word-arg named aggregates: {{mean(prop)}}, {{sum(prop)}}, {{max(prop)}}, {{min(prop)}},
+    // {{latest(prop)}}, {{first(prop)}}
+    result = result.replace(/\{\{(mean|sum|max|min|latest|first)\((\w+)\)\}\}/g, (_, fn, prop) => {
         switch (fn) {
             case "mean": return calcMeanFor(series, prop);
             case "sum": return calcSumFor(series, prop);
             case "max": return calcMaxFor(series, prop);
             case "min": return calcMinFor(series, prop);
+            case "latest": return calcLatestFor(series, prop);
+            case "first": return calcFirstFor(series, prop);
             default: return `{{${fn}(${prop})}}`;
         }
     });
@@ -20267,6 +20296,15 @@ function renderSummaryChart(container, series, config, entries = [], app, settin
             return calcProteinPct(series, a1, a2);
         if (fn === "meanDiff")
             return calcMeanDiff(series, a1, a2);
+        if (fn === "diffFrom" || fn === "latestTo") {
+            const n = a2 === "" ? NaN : Number(a2);
+            if (!isNaN(n)) {
+                const latest = getLatestValueFor(series, a1);
+                if (typeof latest !== "number")
+                    return latest;
+                return (fn === "diffFrom" ? n - latest : latest - n).toFixed(1);
+            }
+        }
         return `{{${fn}(${a1}, ${a2})}}`;
     };
     const rendered = applyTemplate(template, vars, twoArgResolver, latestNum, series)
