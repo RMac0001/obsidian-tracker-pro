@@ -1,6 +1,6 @@
 {
   "name": "obsidian-tracker-pro",
-  "version": "1.7.15",
+  "version": "1.7.16",
   "description": "Track and visualize YAML frontmatter data with rich chart types",
   "main": "main.js",
   "scripts": {

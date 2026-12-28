@@ -218,6 +218,12 @@ function calcFirstFor(series: SeriesData[], propName: string): string {
   return "N/A";
 }
 
+function calcTotalDaysFor(series: SeriesData[], propName: string): string {
+  const s = getSeriesByName(series, propName);
+  if (!s) return "?";
+  return String(getActiveDays([s]).size);
+}
+
 // ─── Macro Percentage Helpers ─────────────────────────────────────────────────
 
 function calcMacroMeanRaw(series: SeriesData[], propName: string): number {
@@ -417,8 +423,8 @@ function applyTemplate(
     }
   );
   // Single word-arg named aggregates: {{mean(prop)}}, {{sum(prop)}}, {{max(prop)}}, {{min(prop)}},
-  // {{latest(prop)}}, {{first(prop)}}
-  result = result.replace(/\{\{(mean|sum|max|min|latest|first)\((\w+)\)\}\}/g, (_, fn, prop) => {
+  // {{latest(prop)}}, {{first(prop)}}, {{totalDays(prop)}}
+  result = result.replace(/\{\{(mean|sum|max|min|latest|first|totalDays)\((\w+)\)\}\}/g, (_, fn, prop) => {
     switch (fn) {
       case "mean": return calcMeanFor(series, prop);
       case "sum":  return calcSumFor(series, prop);
@@ -426,6 +432,7 @@ function applyTemplate(
       case "min":  return calcMinFor(series, prop);
       case "latest": return calcLatestFor(series, prop);
       case "first":  return calcFirstFor(series, prop);
+      case "totalDays": return calcTotalDaysFor(series, prop);
       default:     return `{{${fn}(${prop})}}`;
     }
   });
